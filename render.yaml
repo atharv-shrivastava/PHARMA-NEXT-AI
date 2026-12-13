@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: pharmanex-ai
+    runtime: docker
+    plan: starter
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    autoDeploy: true
+    healthCheckPath: /api/health
+    disk:
+      name: pharmanex-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PHARMANEX_ENV
+        value: production
+      - key: PHARMANEX_DEMO_MODE
+        value: "true"
+      - key: PHARMANEX_AUTH_SECRET
+        generateValue: true
+      - key: PHARMANEX_DATABASE_PATH
+        value: /var/data/pharmanex.db
+      - key: PHARMANEX_STORAGE_DIR
+        value: /var/data/documents
+      - key: PHARMANEX_REPORT_DIR
+        value: /var/data/reports
+      - key: PHARMANEX_ENABLE_LIVE_EXTERNAL
+        value: "true"
