@@ -1,0 +1,9 @@
+Atorvastatin Calcium — Internal Analytical & Stability Summary (Sample)
+Compound: Atorvastatin Calcium (C66H68CaF2N4O10)
+Document Status: Internal Sample Knowledge Baseline
+
+1. Solid-State & Solubility Observations
+Atorvastatin calcium trihydrate (Form I) shows low aqueous solubility at gastric pH and undergoes acid-catalyzed lactonization below pH 4. Microenvironmental pH alkalizers such as calcium carbonate (CaCO3) are commonly incorporated to stabilize the dihydroxyheptanoic acid moiety.
+
+2. Oxidative Degradation Controls
+Trace peroxide impurities in povidone or polysorbate excipients accelerate oxidative degradation. Nitrogen headspace flushing and Alu-Alu blister packaging improve 24-month shelf-life stability at Zone II/IVb conditions.

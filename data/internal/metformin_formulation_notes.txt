@@ -1,0 +1,12 @@
+Metformin Hydrochloride — Internal Formulation Baseline Note (Sample)
+Compound: Metformin HCl (C4H11N5·HCl)
+Document Status: Internal Sample Knowledge Baseline
+
+1. Immediate-Release vs Extended-Release Profiles
+Extended-release (ER) hydrophilic matrix formulations using HPMC K100M demonstrate reduced peak plasma concentration (Cmax) variability and lower gastrointestinal intolerance rates compared with immediate-release (IR) tablets. Typical dissolution target: 25-45% at 1 hour, 55-80% at 4 hours, NLT 85% at 10 hours in pH 6.8 phosphate buffer.
+
+2. Formulation & Stability Risks
+Metformin HCl exhibits poor compressibility and high water solubility (~300 mg/mL), requiring high binder levels or wet granulation to prevent tablet capping. Under accelerated stability (40C / 75% RH), trace nitrosamine (NDMA) formation risk must be monitored when secondary amine excipients or nitrite-containing packaging components are present.
+
+3. Clinical Context Note
+First-line therapy in type 2 diabetes mellitus; contraindicated in severe renal impairment (eGFR < 30 mL/min/1.73 m2) due to lactic acidosis risk.
