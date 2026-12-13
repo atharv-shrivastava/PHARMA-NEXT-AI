@@ -605,3 +605,12 @@ def test_chat_navigation_and_pdf_report_command(client: TestClient) -> None:
 
     pdf_text = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(dl.content)).pages)
     assert "Assessment Status" in pdf_text
+
+    # 4. Human-friendly compound uses reply even with typo ("caffine")
+    uses_chat = client.post("/api/chat", json={"message": "tell me about uses of caffine"})
+    assert uses_chat.status_code == 200
+    uses_sse = client.get(f"/api/chat/{uses_chat.json()['request_id']}/events").text
+    assert "event: answer.completed" in uses_sse
+    assert '"compound_id": "cmp-caffeine"' in uses_sse
+    assert "central nervous system" in uses_sse.lower()
+    assert "Alertness & Fatigue Relief" in uses_sse

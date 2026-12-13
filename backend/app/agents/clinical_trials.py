@@ -21,15 +21,20 @@ class ClinicalTrialsGovV2Adapter:
     BASE_URL = "https://clinicaltrials.gov/api/v2/studies"
 
     async def search_studies(self, term: str, limit: int = 5) -> list[dict[str, Any]]:
-        params = {
-            "query.term": term,
-            "pageSize": limit,
-            "format": "json",
-        }
         async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(self.BASE_URL, params=params)
+            resp = await client.get(
+                self.BASE_URL,
+                params={"query.intr": term, "pageSize": limit, "format": "json"},
+            )
             resp.raise_for_status()
             payload = resp.json()
+            if not payload.get("studies"):
+                resp = await client.get(
+                    self.BASE_URL,
+                    params={"query.term": term, "pageSize": limit, "format": "json"},
+                )
+                resp.raise_for_status()
+                payload = resp.json()
 
         studies: list[dict[str, Any]] = []
         for s in payload.get("studies", []):

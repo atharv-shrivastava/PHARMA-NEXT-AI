@@ -120,7 +120,11 @@ class MasterAgent:
 
         domain_keywords: dict[str, tuple[str, ...]] = {
             "clinical_trials": ("trial", "clinical", "nct", "phase", "efficacy", "safety", "endpoint", "patient", "study"),
-            "research": ("literature", "pubmed", "paper", "publication", "study", "journal", "evidence", "mechanism", "formulation", "review"),
+            "research": (
+                "literature", "pubmed", "paper", "publication", "study", "journal", "evidence",
+                "mechanism", "formulation", "review", "use", "uses", "used", "benefit", "benefits",
+                "indication", "indications", "purpose", "pharmacology", "side effect",
+            ),
             "patents": ("patent", "ip", "fto", "claim", "expiry", "filing", "applicant", "exclusivity"),
             "market": ("market", "sales", "revenue", "iqvia", "commercial", "share", "pricing", "demand", "forecast"),
             "supply_chain": ("supply", "trade", "import", "export", "exim", "manufacturing", "sourcing", "hs code", "api"),
@@ -755,32 +759,118 @@ class MasterAgent:
     def _extract_candidate_term(self, message: str) -> str | None:
         import re
 
+        typos = {
+            "caffine": "caffeine",
+            "cafiene": "caffeine",
+            "metfromin": "metformin",
+            "asprin": "aspirin",
+            "ibuprofin": "ibuprofen",
+            "paracetmol": "paracetamol",
+            "acetominophen": "acetaminophen",
+        }
         known = (
             "metformin", "caffeine", "aspirin", "acetaminophen", "paracetamol",
             "ibuprofen", "atorvastatin", "rosuvastatin", "semaglutide", "remdesivir",
             "insulin", "sildenafil", "omeprazole", "lisinopril", "amoxicillin",
         )
         low = message.lower()
+        for misspelling, canonical in typos.items():
+            if re.search(rf"\b{re.escape(misspelling)}\b", low):
+                return canonical
         for k in known:
             if re.search(rf"\b{re.escape(k)}\b", low):
                 return k
         # Also detect "<about|for|of|on|analyze|check|investigate> <CompoundWord>"
-        m = re.search(
+        ignore = {
+            "this", "that", "these", "those", "clinical", "trials", "trial", "literature",
+            "patents", "patent", "market", "supply", "documents", "document", "report",
+            "reports", "pdf", "formulation", "safety", "evidence", "molecule", "compound",
+            "yourself", "everything", "nothing", "something", "anything",
+            "uses", "use", "used", "benefit", "benefits", "effect", "effects", "side",
+            "dose", "dosage", "mechanism", "working", "purpose", "role", "overview",
+            "details", "summary", "information", "indications", "pharmacology",
+        }
+        for m in re.finditer(
             r"\b(?:about|for|of|on|analyze|analyse|investigate|check|study)\s+([a-zA-Z][a-zA-Z0-9\-]{3,28})\b",
             message,
             re.IGNORECASE,
-        )
-        if m:
+        ):
             candidate = m.group(1).lower()
-            ignore = {
-                "this", "that", "these", "those", "clinical", "trials", "trial", "literature",
-                "patents", "patent", "market", "supply", "documents", "document", "report",
-                "reports", "pdf", "formulation", "safety", "evidence", "molecule", "compound",
-                "yourself", "everything", "nothing", "something", "anything",
-            }
+            candidate = typos.get(candidate, candidate)
             if candidate not in ignore:
                 return candidate
         return None
+
+    def _human_compound_overview(self, compound_name: str | None, question: str) -> str | None:
+        if not compound_name:
+            return None
+        key = compound_name.strip().lower()
+        knowledge: dict[str, dict[str, str]] = {
+            "caffeine": {
+                "intro": (
+                    "**Caffeine** (`C8H10N4O2`) is a naturally occurring methylxanthine **central nervous system (CNS) stimulant**. "
+                    "It works primarily by blocking **adenosine A1 and A2A receptors** in the brain, which reduces drowsiness and increases alertness."
+                ),
+                "uses": (
+                    "**Common Medical & Everyday Uses of Caffeine:**\n"
+                    "- **Alertness & Fatigue Relief:** Widely used to temporarily restore mental alertness and reduce drowsiness or fatigue.\n"
+                    "- **Headache & Migraine Combinations:** Frequently combined with analgesics (such as *acetaminophen/paracetamol*, *aspirin*, or *ibuprofen*) because it enhances pain-relief absorption and efficacy in tension headaches and migraines.\n"
+                    "- **Neonatal Apnea of Prematurity:** *Caffeine citrate* is a standard, FDA-approved hospital treatment to stimulate breathing in premature infants.\n"
+                    "- **Athletic & Cognitive Support:** Investigated for mild improvements in reaction time, endurance, and focus."
+                ),
+            },
+            "metformin": {
+                "intro": (
+                    "**Metformin** (`C4H11N5`) is a first-line **biguanide antihyperglycemic** medication used worldwide to manage **Type 2 Diabetes Mellitus**."
+                ),
+                "uses": (
+                    "**Primary Clinical Uses of Metformin:**\n"
+                    "- **Type 2 Diabetes:** Lowers blood glucose by decreasing hepatic glucose production (gluconeogenesis) and improving peripheral insulin sensitivity without typically causing hypoglycemia.\n"
+                    "- **Prediabetes & Metabolic Syndrome:** Used in high-risk adults to delay progression to Type 2 diabetes.\n"
+                    "- **Polycystic Ovary Syndrome (PCOS):** Commonly used off-label to improve insulin sensitivity and ovulatory function.\n"
+                    "- **Formulations:** Available as Immediate-Release (IR) and Extended-Release (ER/XR) tablets to reduce gastrointestinal side effects."
+                ),
+            },
+            "aspirin": {
+                "intro": (
+                    "**Aspirin (Acetylsalicylic Acid)** (`C9H8O4`) is a classic **salicylate NSAID and antiplatelet agent** that irreversibly inhibits COX-1 and COX-2 enzymes."
+                ),
+                "uses": (
+                    "**Primary Clinical Uses of Aspirin:**\n"
+                    "- **Cardiovascular Prevention:** Low-dose aspirin (75–100 mg/day) inhibits platelet aggregation to prevent heart attacks and ischemic strokes in at-risk patients.\n"
+                    "- **Pain, Fever & Inflammation:** Higher doses relieve mild-to-moderate pain, fever, and inflammatory conditions.\n"
+                    "- **Headache Formulations:** Often paired with caffeine and acetaminophen in combination migraine/headache tablets."
+                ),
+            },
+            "ibuprofen": {
+                "intro": (
+                    "**Ibuprofen** (`C13H18O2`) is a widely used **nonsteroidal anti-inflammatory drug (NSAID)** that reversibly inhibits COX-1 and COX-2 to reduce prostaglandin synthesis."
+                ),
+                "uses": (
+                    "**Primary Clinical Uses of Ibuprofen:**\n"
+                    "- **Pain & Inflammation:** Treats headaches, dental pain, menstrual cramps, muscle aches, and arthritis.\n"
+                    "- **Fever Reduction:** Commonly used as an antipyretic in both adults and children."
+                ),
+            },
+            "acetaminophen": {
+                "intro": (
+                    "**Acetaminophen (Paracetamol)** (`C8H9NO2`) is a widely used **analgesic (pain reliever) and antipyretic (fever reducer)**."
+                ),
+                "uses": (
+                    "**Primary Clinical Uses of Acetaminophen:**\n"
+                    "- **Mild-to-Moderate Pain & Fever:** First-line option for fever, headaches, osteoarthritis, and general pain, especially when NSAIDs are unsuitable.\n"
+                    "- **Combination Formulations:** Often combined with caffeine for enhanced headache relief."
+                ),
+            },
+        }
+        entry = knowledge.get(key)
+        if not entry and "paracetamol" in key:
+            entry = knowledge.get("acetaminophen")
+        if entry:
+            return f"{entry['intro']}\n\n{entry['uses']}"
+        return (
+            f"Here is what I found for **{compound_name}** based on the chemical profile and the live research records retrieved below."
+        )
 
     async def _compose_answer(
         self,
@@ -805,24 +895,30 @@ class MasterAgent:
         lines: list[str] = []
         subject = compound_name or "the requested topic"
 
+        human_intro = self._human_compound_overview(compound_name, req.message)
+        if human_intro and req.source_scope != SourceScope.UPLOADED_DOCUMENTS:
+            lines.append(human_intro)
+
         if not merged.records:
             summary = (
-                f"No matching records were returned for **{subject}** across the searched scope "
-                f"({', '.join(selected_modules)}). This indicates no results in the queried sources/adapters rather than universal absence of scientific evidence."
+                f"I searched {', '.join(selected_modules)} for **{subject}**, but no matching registry or document records were returned right now. "
+                "That reflects a gap in the currently queried sources rather than an absence of scientific literature."
             )
-            lines.append(f"### Direct Summary\n{summary}")
+            if not human_intro:
+                lines.append(summary)
+            else:
+                lines.append(f"**Live Registry Search:** {summary}")
         else:
-            summary_parts = [f"Consolidated evidence for **{subject}** across {len(selected_modules)} active module(s):"]
+            counts: list[str] = []
             if live_recs:
-                summary_parts.append(f"- **{len(live_recs)} live/verified external record(s)** retrieved from clinical/literature registries.")
+                counts.append(f"{len(live_recs)} live clinical/literature record(s)")
             if uploaded_recs:
-                summary_parts.append(f"- **{len(uploaded_recs)} passage(s) retrieved from your uploaded PDF(s)** with page citations.")
+                counts.append(f"{len(uploaded_recs)} uploaded document passage(s)")
             if mock_recs:
-                summary_parts.append(
-                    f"- **{len(mock_recs)} SAMPLE / MOCK record(s)** returned from demonstration adapters (excluded from verified real-world conclusions)."
-                )
-            summary = "\n".join(summary_parts)
-            lines.append(f"### Direct Summary\n{summary}")
+                counts.append(f"{len(mock_recs)} sample/demo signal(s)")
+            summary = f"For **{subject}**, I pulled {', '.join(counts)} across {len(selected_modules)} active module(s)."
+            if not human_intro:
+                lines.append(f"### Summary\n{summary}")
 
         if ambiguity_note:
             lines.append(f"> **Entity Ambiguity Preserved:** {ambiguity_note}")
@@ -864,13 +960,24 @@ class MasterAgent:
                 )
 
         if live_recs:
-            lines.append("### Live External Evidence (Trials & Literature)")
+            lines.append("### What Live Trials & Literature Show")
             limit = 8 if req.response_mode == ResponseMode.EXPANDED else 4
             for r in live_recs[:limit]:
-                pub = f"Published: {r.published_at}" if r.published_at else "Date unspecified"
+                pub = f"published {r.published_at}" if r.published_at else "date unspecified"
+                clean_claim = (
+                    r.claim.replace("ACTIVE_NOT_RECRUITING", "Active, not recruiting")
+                    .replace("RECRUITING", "Recruiting")
+                    .replace("COMPLETED", "Completed")
+                    .replace("TERMINATED", "Terminated")
+                    .replace("PHASE4", "Phase 4")
+                    .replace("PHASE3", "Phase 3")
+                    .replace("PHASE2", "Phase 2")
+                    .replace("PHASE1", "Phase 1")
+                )
+                clean_excerpt = r.excerpt[:180].replace("INTERVENTIONAL", "Interventional").strip()
                 lines.append(
-                    f"- **[{r.source_id or r.source_name}]** ({r.provider} | {pub} | Retrieved: {r.retrieved_at[:10]}): "
-                    f"{r.claim} — *{r.excerpt[:180]}*"
+                    f"- **[{r.source_id or r.source_name}]** ({r.provider}, {pub}): "
+                    f"{clean_claim} — *{clean_excerpt}*"
                 )
 
         if mock_recs:
