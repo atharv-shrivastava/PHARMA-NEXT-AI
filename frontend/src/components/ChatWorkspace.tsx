@@ -11,7 +11,11 @@ import {
   XCircle,
   Loader2,
   RefreshCw,
+  Download,
+  Eye,
+  X,
 } from "lucide-react";
+import { getComprehensiveDownloadUrl } from "../api";
 import {
   AgentRunSummary,
   ChatMessage,
@@ -188,6 +192,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 }) => {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleSend = async () => {
@@ -307,6 +312,57 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             ) : (
               <>
                 <MarkdownContent content={msg.content || "_Waiting for evidence..._"} />
+                {msg.metadata?.generated_report && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      border: "1px solid var(--border-strong)",
+                      background: "var(--surface-1)",
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ minWidth: 200 }}>
+                      <div style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text-primary)" }}>
+                        {msg.metadata.generated_report.title}
+                      </div>
+                      <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)", marginTop: 2 }}>
+                        {msg.metadata.generated_report.compound_name ? `${msg.metadata.generated_report.compound_name} • ` : ""}
+                        {msg.metadata.generated_report.question_count ?? 76} questions •{" "}
+                        {msg.metadata.generated_report.evidence_count ?? 0} citations
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        style={{ padding: "5px 10px", fontSize: "0.75rem" }}
+                        onClick={() =>
+                          setPreviewPdfUrl(
+                            getComprehensiveDownloadUrl(msg.metadata!.generated_report!.report_id)
+                          )
+                        }
+                      >
+                        <Eye size={13} />
+                        Preview PDF
+                      </button>
+                      <a
+                        className="pill-btn pill-btn-active"
+                        style={{ padding: "5px 10px", fontSize: "0.75rem", textDecoration: "none" }}
+                        href={getComprehensiveDownloadUrl(msg.metadata.generated_report.report_id)}
+                        download
+                      >
+                        <Download size={13} />
+                        Download PDF
+                      </a>
+                    </div>
+                  </div>
+                )}
                 {msg.metadata?.evidence && msg.metadata.evidence.length > 0 && (
                   <div className="citation-strip" aria-label="Evidence citations">
                     {msg.metadata.evidence.slice(0, 10).map(renderCitationButton)}
@@ -494,6 +550,41 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
         </div>
       </div>
+
+      {previewPdfUrl && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="PDF Report Preview">
+          <div className="modal-card" style={{ width: "min(960px, 94vw)", height: "86vh", display: "flex", flexDirection: "column" }}>
+            <div className="modal-header">
+              <strong>Generated Research Report (PDF)</strong>
+              <div style={{ display: "flex", gap: 8 }}>
+                <a
+                  className="pill-btn pill-btn-active"
+                  style={{ textDecoration: "none" }}
+                  href={previewPdfUrl}
+                  download
+                >
+                  <Download size={13} />
+                  Download
+                </a>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  aria-label="Close PDF preview"
+                  onClick={() => setPreviewPdfUrl(null)}
+                >
+                  <X size={14} />
+                  Close
+                </button>
+              </div>
+            </div>
+            <iframe
+              title="PharmaNex Generated PDF Report"
+              src={previewPdfUrl}
+              style={{ flex: 1, width: "100%", border: "none", borderRadius: 8 }}
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 };

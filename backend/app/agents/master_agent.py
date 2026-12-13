@@ -94,6 +94,8 @@ class MasterAgent:
             ),
         }
         self.requests: dict[str, ActiveRequestState] = {}
+        self.questionnaire_service: Any = None
+        self.comprehensive_report_service: Any = None
 
     def plan_agents(self, req: ChatRequest, has_workspace_docs: bool) -> tuple[list[str], list[str]]:
         """
@@ -271,53 +273,249 @@ class MasterAgent:
             if queue in state.subscribers:
                 state.subscribers.remove(queue)
 
-    def _is_conversational_message(self, message: str, document_ids: list[str]) -> bool:
+    def _detect_ui_command(self, message: str) -> dict[str, Any] | None:
+        low = message.strip().lower()
+        # 1. PDF Report Generation via Chat
+        if any(p in low for p in ("generate pdf", "generate a pdf", "generate report", "generate a report", "create pdf", "create report", "export pdf", "make pdf", "download report")):
+            return {"type": "generate_pdf"}
+
+        # 2. Theme toggle via Chat
+        if any(p in low for p in ("dark mode", "dark theme")):
+            return {"type": "theme", "theme": "dark"}
+        if any(p in low for p in ("light mode", "light theme")):
+            return {"type": "theme", "theme": "light"}
+
+        # 3. Nav Bar Route / Module Navigation via Chat
+        nav_triggers = ("open ", "go to ", "switch to ", "show ", "navigate to ", "view ")
+        if any(low.startswith(t) or f" {t}" in low for t in nav_triggers):
+            if "questionnaire" in low or "report tab" in low:
+                return {"type": "navigate", "tab": "questionnaire", "label": "Questionnaire & Report PDF"}
+            if "api status" in low or "providers" in low or "apis" in low:
+                return {"type": "navigate", "tab": "providers", "label": "API Status"}
+            if "explorer" in low:
+                return {"type": "navigate", "tab": "workspace", "label": "Explorer"}
+            if "clinical trial" in low or "trials" in low:
+                return {"type": "navigate", "tab": "workspace", "module": "clinical_trials", "label": "Clinical Trials"}
+            if "literature" in low or "pubmed" in low or "scientific research" in low:
+                return {"type": "navigate", "tab": "workspace", "module": "research", "label": "Scientific Literature"}
+            if "patent" in low:
+                return {"type": "navigate", "tab": "workspace", "module": "patents", "label": "Patent Intelligence"}
+            if "market" in low:
+                return {"type": "navigate", "tab": "workspace", "module": "market", "label": "Market Intelligence"}
+            if "supply" in low or "trade" in low:
+                return {"type": "navigate", "tab": "workspace", "module": "supply_chain", "label": "Supply Chain"}
+            if "document" in low or "docs" in low or "internal knowledge" in low:
+                return {"type": "navigate", "tab": "workspace", "module": "internal_knowledge", "label": "Documents"}
+        return None
+
+    async def _handle_ui_command(
+        self,
+        cmd: dict[str, Any],
+        state: ActiveRequestState,
+        req: ChatRequest,
+        user: UserContext,
+        compound_id: str | None,
+        compound_name: str | None,
+        valid_doc_ids: list[str],
+    ) -> None:
+        cmd_type = cmd["type"]
+        if cmd_type == "generate_pdf":
+            target_name = compound_name or "Selected Compound"
+            if not compound_name:
+                reply = "Please search for or mention a compound name first (for example, *\"Generate PDF report for Caffeine\"*) so I can compile an evidence-grounded report."
+                state.emit("request.classified", {"selected_modules": [], "skipped_modules": list(self.agents.keys()), "compound_id": None, "compound_name": None})
+                state.emit("answer.delta", {"delta": reply})
+                meta = {"summary": reply, "compound_id": None, "compound_name": None}
+                self.db.update_message(state.assistant_message_id, user.workspace_id, user.user_id, reply, "completed", meta)
+                state.emit("answer.completed", {"message_id": state.assistant_message_id, "conversation_id": state.conversation_id, "metadata": meta})
+                return
+
+            state.emit(
+                "request.classified",
+                {
+                    "selected_modules": list(self.agents.keys()),
+                    "skipped_modules": [],
+                    "compound_id": compound_id,
+                    "compound_name": target_name,
+                },
+            )
+            state.emit("answer.delta", {"delta": f"Running multi-agent research and compiling the formal 15-section PDF report for **{target_name}**...\n\n"})
+
+            all_qids = [
+                q["question_id"]
+                for cat in self.questionnaire_service.get_default_questionnaire()
+                for q in cat["questions"]
+            ]
+            created = self.questionnaire_service.create_research_run(
+                user=user,
+                compound_id=compound_id,
+                compound_name=target_name,
+                selected_question_ids=all_qids,
+                custom_questions=[],
+                document_ids=valid_doc_ids,
+            )
+            completed_run = await self.questionnaire_service.execute_research_run(created["research_id"], user)
+            report_payload = self.comprehensive_report_service.generate_from_research_run(completed_run, user)
+
+            reply = (
+                f"### Formal PDF Research Report Ready — {target_name}\n"
+                f"I have completed the {report_payload['question_count']}-question multi-agent investigation and compiled your formal PDF report "
+                f"(**{report_payload['evidence_count']}** normalized evidence records).\n\n"
+                f"You can preview or download **{report_payload['title']}** directly below."
+            )
+            state.emit("answer.delta", {"delta": reply})
+            meta = {
+                "summary": reply,
+                "compound_id": compound_id,
+                "compound_name": target_name,
+                "generated_report": report_payload,
+            }
+            self.db.update_message(state.assistant_message_id, user.workspace_id, user.user_id, reply, "completed", meta)
+            state.emit("answer.completed", {"message_id": state.assistant_message_id, "conversation_id": state.conversation_id, "metadata": meta})
+            return
+
+        # Navigation or Theme UI Action
+        state.emit(
+            "request.classified",
+            {
+                "selected_modules": [cmd["module"]] if cmd.get("module") else [],
+                "skipped_modules": [],
+                "compound_id": compound_id,
+                "compound_name": compound_name,
+            },
+        )
+        if cmd_type == "theme":
+            reply = f"Switched the workspace to **{cmd['theme'].title()} Mode**."
+        else:
+            reply = f"Opened **{cmd['label']}** in the workspace."
+        state.emit("answer.delta", {"delta": reply})
+        meta = {"summary": reply, "compound_id": compound_id, "compound_name": compound_name, "ui_action": cmd}
+        self.db.update_message(state.assistant_message_id, user.workspace_id, user.user_id, reply, "completed", meta)
+        state.emit("answer.completed", {"message_id": state.assistant_message_id, "conversation_id": state.conversation_id, "metadata": meta})
+
+    def _is_conversational_message(self, message: str, document_ids: list[str], detected_compound: str | None) -> bool:
         if document_ids:
             return False
-        clean = message.strip().lower().rstrip("!?.,")
+        low = message.strip().lower()
+        clean = low.rstrip("!?.,")
+
         greetings = {
-            "hi", "hello", "hey", "hii", "yo", "good morning", "good afternoon", "good evening",
-            "how are you", "thanks", "thank you", "thx", "ok", "okay", "bye", "goodbye",
-            "who are you", "what are you", "what can you do", "help",
+            "hi", "hello", "hey", "hii", "yo", "sup", "good morning", "good afternoon", "good evening",
+            "how are you", "how r u", "whats up", "what's up", "thanks", "thank you", "thx", "ok", "okay",
+            "cool", "nice", "great", "awesome", "bye", "goodbye", "see you", "who are you", "what are you",
+            "what can you do", "help", "can we talk", "lets talk", "let's talk",
         }
         if clean in greetings:
             return True
-        if len(clean.split()) <= 4 and any(
-            clean.startswith(g) for g in ("hi ", "hello ", "hey ", "thanks ", "thank you ")
+        if len(clean.split()) <= 5 and any(
+            clean.startswith(g) for g in ("hi ", "hello ", "hey ", "thanks ", "thank you ", "how are ", "good morning", "good evening")
         ):
+            return True
+
+        # If no compound is mentioned and no registry/document domain keywords are present, treat as normal human talk
+        domain_triggers = (
+            "trial", "clinical", "nct", "pubmed", "literature", "paper", "journal", "patent",
+            "market", "fda", "ndc", "supply", "trade", "comtrade", "pdf", "document", "report",
+            "formulation", "adverse", "side effect", "contraindication", "smiles", "inchi",
+            "molecular weight", "formula", "bioactivity", "chembl", "uniprot", "alphafold",
+        )
+        if not detected_compound and not any(k in low for k in domain_triggers):
             return True
         return False
 
+    async def _try_llm_chat(self, message: str, compound_name: str | None) -> str | None:
+        system = (
+            "You are PharmaNex, a friendly, articulate AI pharmaceutical research assistant. "
+            "Respond naturally to human conversation, greetings, and general scientific questions. "
+            "Keep answers concise, helpful, and never invent fake citations or patient dosing advice."
+        )
+        if self.settings.openai_api_key:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {self.settings.openai_api_key}"},
+                        json={
+                            "model": "gpt-4o-mini",
+                            "temperature": 0.5,
+                            "messages": [
+                                {"role": "system", "content": system},
+                                {"role": "user", "content": f"(Active compound: {compound_name or 'None'})\n{message}"},
+                            ],
+                        },
+                    )
+                    if resp.status_code == 200:
+                        return resp.json()["choices"][0]["message"]["content"]
+            except Exception:
+                pass
+        if self.settings.gemini_api_key:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={self.settings.gemini_api_key}",
+                        json={
+                            "contents": [{"parts": [{"text": f"{system}\n\nActive compound: {compound_name or 'None'}\nUser: {message}"}]}]
+                        },
+                    )
+                    if resp.status_code == 200:
+                        return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception:
+                pass
+        return None
+
     async def _handle_conversational_reply(
-        self, state: ActiveRequestState, req: ChatRequest, user: UserContext, compound_name: str | None
+        self,
+        state: ActiveRequestState,
+        req: ChatRequest,
+        user: UserContext,
+        compound_id: str | None,
+        compound_name: str | None,
     ) -> None:
         state.emit(
             "request.classified",
             {
                 "selected_modules": [],
                 "skipped_modules": list(self.agents.keys()),
-                "compound_id": req.selected_compound_id,
+                "compound_id": compound_id,
                 "compound_name": compound_name,
                 "ambiguity_note": None,
             },
         )
-        clean = req.message.strip().lower()
-        if any(w in clean for w in ("thank", "thx")):
-            reply = "You're welcome! Let me know if you'd like to investigate another compound, check clinical trials, or analyze a PDF report."
-        elif any(w in clean for w in ("who are you", "what can you do", "help")):
-            reply = (
-                "I'm **PharmaNex**, your AI pharmaceutical research assistant. I can:\n"
-                "- **Answer normal questions** or chat about your research workflow.\n"
-                "- **Search live registries**: ClinicalTrials.gov, PubMed literature, Europe PMC Patents, and OpenFDA Drugs@FDA & NDC.\n"
-                "- **Analyze uploaded PDFs** with exact page citations and multi-document comparisons.\n\n"
-                f"Currently selected compound: **{compound_name or 'None (search in the top bar)'}**."
-            )
-        else:
-            reply = (
-                f"Hello! I'm **PharmaNex**, ready to help with your research"
-                f"{f' on **{compound_name}**' if compound_name else ''}. "
-                "Ask me any question, or attach a PDF report to analyze it."
-            )
+        reply = await self._try_llm_chat(req.message, compound_name)
+        if not reply:
+            clean = req.message.strip().lower()
+            if any(w in clean for w in ("thank", "thx")):
+                reply = "You're very welcome! Whenever you're ready, we can explore another molecule, run a clinical trial check, or generate a PDF report."
+            elif any(w in clean for w in ("how are you", "how r u", "whats up", "what's up")):
+                reply = (
+                    "I'm doing great and ready to help! "
+                    f"{f'We currently have **{compound_name}** loaded in the 3D viewer. ' if compound_name else ''}"
+                    "We can chat normally, or you can name any compound (like Caffeine, Aspirin, or Ibuprofen) and I'll load its 3D structure and pull live research."
+                )
+            elif any(w in clean for w in ("who are you", "what are you", "what can you do", "help")):
+                reply = (
+                    "I'm **PharmaNex**, your AI pharmaceutical research partner. I can:\n"
+                    "- **Have normal conversations** and explain scientific concepts clearly.\n"
+                    "- **Visualize real 3D molecules** — just mention a compound like *Caffeine*, *Aspirin*, or *Metformin* and the 3D model updates automatically.\n"
+                    "- **Search live databases** (ClinicalTrials.gov, PubMed, Europe PMC, OpenFDA, ChEMBL, Open Targets, UN Comtrade) and analyze uploaded PDF/TXT/DOCX files.\n"
+                    "- **Generate detailed 15-section PDF reports** in the **Report PDF** tab."
+                )
+            elif any(w in clean for w in ("bye", "goodbye", "see you")):
+                reply = "Goodbye! Your workspace conversations and reports remain saved whenever you return."
+            elif any(w in clean for w in ("cool", "nice", "great", "awesome", "ok", "okay")):
+                reply = "Glad to hear it! Feel free to ask anything—whether it's a casual question or a deep dive into a compound."
+            elif clean.rstrip("!?.,") in ("hi", "hello", "hey", "hii", "yo", "sup") or clean.startswith(("hi ", "hello ", "hey ", "good morning", "good afternoon", "good evening")):
+                reply = (
+                    f"Hello! I'm **PharmaNex**, ready to chat or help with your research"
+                    f"{f' on **{compound_name}**' if compound_name else ''}. "
+                    "Mention any molecule (like *Caffeine*, *Aspirin*, or *Metformin*) to load its 3D structure, or just ask a question!"
+                )
+            else:
+                reply = (
+                    f"I hear you! {req.message.strip()} — "
+                    "I'm here for normal conversation as well as pharmaceutical research. "
+                    "If you'd like me to inspect a specific drug or molecule in 3D, just mention its name (e.g., *Caffeine*, *Aspirin*, *Ibuprofen*), or ask any general question!"
+                )
 
         for idx in range(0, len(reply), 120):
             if state.cancel_event.is_set():
@@ -325,7 +523,7 @@ class MasterAgent:
             state.emit("answer.delta", {"delta": reply[idx : idx + 120]})
             await asyncio.sleep(0.015)
 
-        meta = {"summary": reply, "conversational": True, "compound_name": compound_name}
+        meta = {"summary": reply, "conversational": True, "compound_id": compound_id, "compound_name": compound_name}
         self.db.update_message(
             message_id=state.assistant_message_id,
             workspace_id=user.workspace_id,
@@ -349,19 +547,25 @@ class MasterAgent:
         valid_doc_ids: list[str],
     ) -> None:
         try:
-            if self._is_conversational_message(req.message, valid_doc_ids):
-                await self._handle_conversational_reply(state, req, user, compound_name)
-                return
-
-            # Resolve compound ambiguity if user didn't pick one explicitly
+            # Check if the user mentioned a specific compound in their message (even if another was previously selected)
+            mentioned_term = self._extract_candidate_term(req.message)
             ambiguity_note: str | None = None
-            if not compound_name:
-                search_res = await self.compound_service.search(self._extract_candidate_term(req.message))
-                if search_res.ambiguous and search_res.results:
-                    ambiguity_note = search_res.ambiguity_note
-                elif len(search_res.results) == 1:
+            if mentioned_term:
+                search_res = await self.compound_service.search(mentioned_term)
+                if search_res.results:
                     compound_id = search_res.results[0].compound_id
                     compound_name = search_res.results[0].canonical_name
+                    if search_res.ambiguous:
+                        ambiguity_note = search_res.ambiguity_note
+
+            ui_cmd = self._detect_ui_command(req.message)
+            if ui_cmd and (ui_cmd["type"] != "generate_pdf" or (self.questionnaire_service and self.comprehensive_report_service)):
+                await self._handle_ui_command(ui_cmd, state, req, user, compound_id, compound_name, valid_doc_ids)
+                return
+
+            if self._is_conversational_message(req.message, valid_doc_ids, mentioned_term):
+                await self._handle_conversational_reply(state, req, user, compound_id, compound_name)
+                return
 
             has_docs = len(self.pdf_service.list_documents(user.workspace_id, user.user_id)) > 0
             selected_modules, skipped_modules = self.plan_agents(req, has_workspace_docs=has_docs)
@@ -548,13 +752,35 @@ class MasterAgent:
         finally:
             state.finish()
 
-    def _extract_candidate_term(self, message: str) -> str:
-        known = ("metformin", "aspirin", "acetaminophen", "paracetamol", "ibuprofen", "atorvastatin", "rosuvastatin", "statin")
+    def _extract_candidate_term(self, message: str) -> str | None:
+        import re
+
+        known = (
+            "metformin", "caffeine", "aspirin", "acetaminophen", "paracetamol",
+            "ibuprofen", "atorvastatin", "rosuvastatin", "semaglutide", "remdesivir",
+            "insulin", "sildenafil", "omeprazole", "lisinopril", "amoxicillin",
+        )
         low = message.lower()
         for k in known:
-            if k in low:
+            if re.search(rf"\b{re.escape(k)}\b", low):
                 return k
-        return message[:60]
+        # Also detect "<about|for|of|on|analyze|check|investigate> <CompoundWord>"
+        m = re.search(
+            r"\b(?:about|for|of|on|analyze|analyse|investigate|check|study)\s+([a-zA-Z][a-zA-Z0-9\-]{3,28})\b",
+            message,
+            re.IGNORECASE,
+        )
+        if m:
+            candidate = m.group(1).lower()
+            ignore = {
+                "this", "that", "these", "those", "clinical", "trials", "trial", "literature",
+                "patents", "patent", "market", "supply", "documents", "document", "report",
+                "reports", "pdf", "formulation", "safety", "evidence", "molecule", "compound",
+                "yourself", "everything", "nothing", "something", "anything",
+            }
+            if candidate not in ignore:
+                return candidate
+        return None
 
     async def _compose_answer(
         self,

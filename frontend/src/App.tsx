@@ -24,6 +24,7 @@ import { ProviderStatusPanel } from "./components/ProviderStatusPanel";
 import { QuestionnairePanel } from "./components/QuestionnairePanel";
 import { ReportModal } from "./components/ReportModal";
 import { WorkspaceTab } from "./components/TopBar";
+import { useTheme } from "./theme";
 import {
   AgentResponsePayload,
   AgentRunSummary,
@@ -42,6 +43,7 @@ import {
 } from "./types";
 
 export const App: React.FC = () => {
+  const { setTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("workspace");
   const [currentUser, setCurrentUser] = useState<UserContext | null>(null);
   const [demoAccounts, setDemoAccounts] = useState<UserContext[]>([]);
@@ -297,7 +299,22 @@ export const App: React.FC = () => {
           if (eventName === "request.classified") {
             const mods = (payload.selected_modules as string[]) || [];
             setActiveModules(mods);
-            setLifecycleState("RETRIEVING");
+            setLifecycleState(mods.length > 0 ? "RETRIEVING" : "STREAMING");
+
+            // Automatically switch central 3D molecule when MasterAgent resolves a compound in chat
+            const resolvedId = payload.compound_id as string | null | undefined;
+            const resolvedName = payload.compound_name as string | null | undefined;
+            if (resolvedId && resolvedId !== selectedCompound?.compound_id) {
+              setSelectedCompound({
+                compound_id: resolvedId,
+                canonical_name: resolvedName || resolvedId,
+                synonyms: [],
+                registry_identifiers: {},
+                structure_source: "Resolved in Chat",
+                conformer_available: true,
+                resolution_status: "chat_resolved",
+              });
+            }
           } else if (eventName === "agent.started") {
             const mod = payload.module_id as string;
             const name = payload.agent_name as string;
@@ -330,6 +347,20 @@ export const App: React.FC = () => {
             setIsStreaming(false);
             setActiveRequestId(null);
             triggerTerminalBurst("success");
+            const completedMeta = (payload.metadata as ChatMessage["metadata"]) || {};
+            if (completedMeta.ui_action) {
+              const act = completedMeta.ui_action;
+              if (act.type === "theme" && (act.theme === "light" || act.theme === "dark")) {
+                setTheme(act.theme);
+              } else if (act.type === "navigate") {
+                if (act.tab === "workspace" || act.tab === "questionnaire" || act.tab === "providers") {
+                  setActiveTab(act.tab);
+                }
+                if (act.module) {
+                  setSelectedModule(act.module as ModuleId);
+                }
+              }
+            }
             const assistantMsg: ChatMessage = {
               message_id: String(payload.message_id || `ast-${Date.now()}`),
               conversation_id: String(payload.conversation_id || accepted.conversation_id),
@@ -339,7 +370,7 @@ export const App: React.FC = () => {
               request_id: accepted.request_id,
               created_at: new Date().toISOString(),
               completion_status: "completed",
-              metadata: (payload.metadata as ChatMessage["metadata"]) || {},
+              metadata: completedMeta,
             };
             setMessages((prev) => [...prev, assistantMsg]);
             setStreamingText("");

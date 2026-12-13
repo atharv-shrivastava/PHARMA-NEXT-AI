@@ -256,6 +256,25 @@ export interface ChatMessage {
     stats?: Record<string, number>;
     cancelled?: boolean;
     error?: string;
+    ui_action?: {
+      type: string;
+      tab?: string;
+      module?: string;
+      theme?: "light" | "dark";
+      label?: string;
+    };
+    generated_report?: {
+      report_id: string;
+      research_id?: string;
+      compound_id?: string;
+      compound_name?: string;
+      title: string;
+      question_count?: number;
+      evidence_count?: number;
+      generated_at?: string;
+      version?: number;
+      download_url?: string;
+    };
   };
 }
 

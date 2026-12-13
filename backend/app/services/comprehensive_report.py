@@ -29,6 +29,23 @@ from ..db import PharmaNexDB
 from ..models import UserContext, utc_now_iso
 
 
+def _human_label(val: Any) -> str:
+    mapping = {
+        "answered": "Answered",
+        "partially_answered": "Partially Answered",
+        "insufficient_evidence": "Insufficient Evidence",
+        "unavailable": "Source Unavailable",
+        "failed": "Retrieval Failed",
+        "completed": "Completed",
+        "timeout": "Timed Out",
+        "high": "High Confidence",
+        "medium": "Moderate Confidence",
+        "low": "Low Confidence",
+    }
+    raw = str(val or "")
+    return mapping.get(raw.lower(), raw.replace("_", " ").title())
+
+
 def _esc(val: Any) -> str:
     return (
         str(val or "")
@@ -491,11 +508,11 @@ class ComprehensiveReportService:
             story.append(Paragraph(f"[{_esc(q['question_id'])}] {_esc(q['question_text'])}", h2))
             q_tbl = Table(
                 [
-                    ["Status / Confidence", f"{_esc(q.get('execution_status')).upper()}  |  Confidence: {_esc(q.get('confidence')).upper()}"],
-                    ["Detailed Answer", Paragraph(_esc(q.get("answer")), small)],
-                    ["Supporting Evidence", Paragraph(_esc(" ; ".join(q.get("evidence") or []) or "See citations / domain tables below."), small)],
+                    ["Assessment Status", f"{_esc(_human_label(q.get('execution_status')))}  |  {_esc(_human_label(q.get('confidence')))}"],
+                    ["Detailed Finding", Paragraph(_esc(q.get("answer")), small)],
+                    ["Supporting Evidence", Paragraph(_esc(" ".join(q.get("evidence") or []) or "Refer to the citations and domain tables below."), small)],
                     ["Source Citations", Paragraph(_esc(cites), small)],
-                    ["Limitations", Paragraph(_esc(q.get("limitations") or "Standard source scope limitations apply."), small)],
+                    ["Scope & Limitations", Paragraph(_esc(q.get("limitations") or "Standard source scope limitations apply."), small)],
                 ],
                 colWidths=[115, 395],
             )

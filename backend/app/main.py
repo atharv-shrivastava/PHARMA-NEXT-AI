@@ -73,6 +73,8 @@ class AppContainer:
             provider_hub=self.provider_hub,
         )
         self.comprehensive_report_service = ComprehensiveReportService(db=self.db, settings=settings)
+        self.master_agent.questionnaire_service = self.questionnaire_service
+        self.master_agent.comprehensive_report_service = self.comprehensive_report_service
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:

@@ -453,6 +453,20 @@ def test_agent_timeout_resilience_and_mock_labelling(tmp_path: Path) -> None:
         assert "event: answer.completed" in hello_sse
         assert "PharmaNex" in hello_sse
 
+        talk_chat = tc.post("/api/chat", json={"message": "how are you doing today?"})
+        talk_sse = tc.get(f"/api/chat/{talk_chat.json()['request_id']}/events").text
+        assert "event: answer.completed" in talk_sse
+        assert '"selected_modules": []' in talk_sse
+
+        # Mentioning Caffeine in chat resolves cmp-caffeine so the 3D molecule switches automatically
+        caf_chat = tc.post(
+            "/api/chat",
+            json={"message": "Tell me about Caffeine", "selected_compound_id": "cmp-metformin"},
+        )
+        caf_sse = tc.get(f"/api/chat/{caf_chat.json()['request_id']}/events").text
+        assert '"compound_id": "cmp-caffeine"' in caf_sse
+        assert '"compound_name": "Caffeine"' in caf_sse
+
 
 def test_caffeine_questionnaire_and_comprehensive_pdf_report(client: TestClient) -> None:
     # 1. Caffeine structure resolution
@@ -547,3 +561,47 @@ def test_caffeine_questionnaire_and_comprehensive_pdf_report(client: TestClient)
 
     del_rep = client.delete(f"/api/reports/{rep_id}")
     assert del_rep.status_code == 200
+
+
+def test_chat_navigation_and_pdf_report_command(client: TestClient) -> None:
+    # 1. Chat-driven navigation
+    nav_chat = client.post("/api/chat", json={"message": "open clinical trials"})
+    assert nav_chat.status_code == 200
+    nav_sse = client.get(f"/api/chat/{nav_chat.json()['request_id']}/events").text
+    assert "event: answer.completed" in nav_sse
+    assert '"type": "navigate"' in nav_sse
+    assert '"module": "clinical_trials"' in nav_sse
+
+    # 2. Chat-driven theme toggle
+    theme_chat = client.post("/api/chat", json={"message": "switch to dark mode"})
+    assert theme_chat.status_code == 200
+    theme_sse = client.get(f"/api/chat/{theme_chat.json()['request_id']}/events").text
+    assert "event: answer.completed" in theme_sse
+    assert '"type": "theme"' in theme_sse
+    assert '"theme": "dark"' in theme_sse
+
+    # 3. Chat-driven PDF report generation
+    pdf_chat = client.post("/api/chat", json={"message": "generate pdf report for caffeine"})
+    assert pdf_chat.status_code == 200
+    pdf_sse = client.get(f"/api/chat/{pdf_chat.json()['request_id']}/events").text
+    assert "event: answer.completed" in pdf_sse
+    assert '"generated_report"' in pdf_sse
+
+    import json
+    import re
+
+    match = re.search(r"event: answer\.completed\s+data: (.+)", pdf_sse)
+    assert match is not None
+    completed_payload = json.loads(match.group(1))
+    rep_meta = completed_payload["metadata"]["generated_report"]
+    assert rep_meta["compound_id"] == "cmp-caffeine"
+    assert rep_meta["download_url"].startswith("/api/reports/")
+
+    dl = client.get(rep_meta["download_url"])
+    assert dl.status_code == 200
+    assert dl.content.startswith(b"%PDF-")
+
+    from pypdf import PdfReader
+
+    pdf_text = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(dl.content)).pages)
+    assert "Assessment Status" in pdf_text

@@ -187,6 +187,26 @@ def classify_custom_question(question_text: str, category: str = "J") -> list[st
     return agents
 
 
+def _format_claims_prose(records: list[EvidenceEnvelope], limit: int = 3) -> str:
+    """Format retrieved evidence claims into clean, formal human-readable prose."""
+    items = records[:limit]
+    if not items:
+        return ""
+    sentences: list[str] = []
+    for idx, r in enumerate(items):
+        src = (
+            f"{r.document_location.filename}, page {r.document_location.page_number}"
+            if r.document_location
+            else (r.source_id or r.source_name)
+        )
+        claim = r.claim.strip().rstrip(".")
+        if idx == 0:
+            sentences.append(f"According to {src}, {claim[0].lower() + claim[1:] if len(claim) > 1 else claim}.")
+        else:
+            sentences.append(f"Additionally, {src} reports that {claim[0].lower() + claim[1:] if len(claim) > 1 else claim}.")
+    return " ".join(sentences)
+
+
 class QuestionnaireService:
     """Manages structured pharmaceutical research questionnaires and cross-API execution."""
 
@@ -681,7 +701,7 @@ class QuestionnaireService:
                     answer = "Remaining unanswered questions require full-text review of primary papers, long-term comparative effectiveness data, and unpublished negative trials (only metadata/abstracts were retrieved)."
                     status = "partially_answered"
                 else:
-                    answer = "Evidence from retrieved literature metadata/abstracts: " + " | ".join(r.claim for r in lit_recs[:3])
+                    answer = "Evidence from retrieved literature metadata and abstracts indicates the following: " + _format_claims_prose(lit_recs, 3)
                 ev_texts = [r.excerpt[:220] for r in lit_recs[:3]]
                 citations = [{"label": r.source_id or r.source_name, "url": r.source_url, "provider": r.provider} for r in lit_recs[:5]]
                 limitations = "Only publication metadata and available abstracts were retrieved; full text was not read unless open-access/uploaded."
@@ -697,14 +717,14 @@ class QuestionnaireService:
             else:
                 if "opportunit" in low or "validate" in low or "innovation" in low:
                     answer = (
-                        "[PRELIMINARY / UNVALIDATED RESEARCH OPPORTUNITY] Based on retrieved formulation literature and internal notes: "
-                        + " | ".join(r.claim for r in form_recs[:2])
-                        + ". Validation requires stability studies (ICH Q1A), dissolution profiling, bioequivalence/PK bridging, and toxicology review."
+                        "Preliminary Research Opportunity (Unvalidated): "
+                        + _format_claims_prose(form_recs, 2)
+                        + " Validating this opportunity requires formal ICH Q1A stability studies, dissolution profiling, bioequivalence/PK bridging, and toxicology review."
                     )
                     status = "partially_answered"
                     confidence = "medium"
                 else:
-                    answer = "Documented formulation evidence: " + " | ".join(r.claim for r in form_recs[:3])
+                    answer = "Documented formulation evidence shows: " + _format_claims_prose(form_recs, 3)
                 ev_texts = [r.excerpt[:220] for r in form_recs[:3]]
                 citations = [
                     {
@@ -734,7 +754,7 @@ class QuestionnaireService:
                     status = "partially_answered"
                     confidence = "medium"
                 else:
-                    answer = "Identified patent publications: " + " | ".join(f"{r.claim} ({r.excerpt[:100]})" for r in pat_recs[:3])
+                    answer = "Identified patent publications include: " + _format_claims_prose(pat_recs, 3)
                 ev_texts = [r.excerpt[:220] for r in pat_recs[:3]]
                 citations = [{"label": r.source_id or r.source_name, "url": r.source_url, "provider": r.provider} for r in pat_recs[:4]]
                 limitations = pat_recs[0].limitations
@@ -759,7 +779,7 @@ class QuestionnaireService:
                 answer = f"No permitted public market/approval records were retrieved for {compound_name}."
                 limitations = "Licensed IQVIA dataset unavailable; public regulatory records returned no matches."
             else:
-                answer = "Permitted public regulatory & sponsor records (OpenFDA Drugs@FDA): " + " | ".join(r.claim for r in mkt_recs[:4])
+                answer = "Based on permitted public regulatory records from OpenFDA Drugs@FDA: " + _format_claims_prose(mkt_recs, 4)
                 ev_texts = [r.excerpt[:220] for r in mkt_recs[:3]]
                 citations = [{"label": r.source_id or r.source_name, "url": r.source_url, "provider": r.provider} for r in mkt_recs[:4]]
                 status = "partially_answered"
@@ -784,7 +804,7 @@ class QuestionnaireService:
                         f"Classification uncertainty: {'HIGH (broad 6-digit HS basket groups multiple chemicals and is not molecule-exclusive)' if uncertain else 'Specific molecule code'}."
                     )
                 else:
-                    answer = "Supply chain & trade signals (OpenFDA NDC + UN Comtrade): " + " | ".join(r.claim for r in sc_recs[:4])
+                    answer = "Supply chain and trade records from OpenFDA NDC and UN Comtrade indicate: " + _format_claims_prose(sc_recs, 4)
                 ev_texts = [r.excerpt[:220] for r in sc_recs[:3]]
                 citations = [{"label": r.source_id or r.source_name, "url": r.source_url, "provider": r.provider} for r in sc_recs[:4]]
                 status = "partially_answered" if uncertain else "answered"
@@ -800,12 +820,7 @@ class QuestionnaireService:
                 answer = f"No internal notes or uploaded PDF/TXT/DOCX passages matched '{compound_name}' in the current workspace."
                 limitations = "Upload relevant PDF, TXT, or DOCX reports to populate internal document intelligence."
             else:
-                answer = "Internal/uploaded document findings: " + " | ".join(
-                    f"[{r.document_location.filename} p. {r.document_location.page_number}] {r.claim}"
-                    if r.document_location
-                    else f"[{r.source_name}] {r.claim}"
-                    for r in doc_recs[:4]
-                )
+                answer = "Findings from workspace and internal documents indicate: " + _format_claims_prose(doc_recs, 4)
                 ev_texts = [r.excerpt[:240] for r in doc_recs[:4]]
                 citations = [
                     {
@@ -857,7 +872,7 @@ class QuestionnaireService:
                 limitations = "Do not infer absence of real-world evidence from empty/unavailable API responses."
             else:
                 snippets_used = rel_records[:4]
-                answer = " | ".join(f"{r.claim} ({r.source_id or r.source_name})" for r in snippets_used)
+                answer = _format_claims_prose(snippets_used, 4)
                 ev_texts = [r.excerpt[:240] for r in snippets_used]
                 for r in snippets_used:
                     loc = r.document_location
