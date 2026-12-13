@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="pnx-grad" x1="18" y1="14" x2="82" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D9488" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+  </defs>
+
+  <!-- Pure white Apple-style rounded-square app icon base -->
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" />
+
+  <!-- Outer geometric hexagon (benzene / molecular ring) -->
+  <polygon
+    points="50,14 81,32 81,68 50,86 19,68 19,32"
+    stroke="url(#pnx-grad)"
+    stroke-width="6.5"
+    stroke-linejoin="round"
+    fill="none"
+  />
+
+  <!-- Stylized "P" stem + molecular loop -->
+  <path
+    d="M39 71V31H55C63.5 31 69 36.2 69 43.5C69 50.8 63.5 56 55 56H39"
+    stroke="url(#pnx-grad)"
+    stroke-width="7.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+
+  <!-- Molecular nodes anchoring the stylized "P" -->
+  <circle cx="39" cy="31" r="6" fill="#0D9488" />
+  <circle cx="39" cy="71" r="6" fill="#0D9488" />
+  <circle cx="67" cy="43.5" r="6" fill="#06B6D4" />
+  <circle cx="39" cy="56" r="5.5" fill="#0D9488" />
+</svg>
